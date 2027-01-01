@@ -8,6 +8,8 @@ import { Practice, advice } from "./practice.js";
 import { Drill, DRILLS } from "./drills.js";
 import { drawStaff, drawScore, drawFalling } from "./staff.js";
 import { Keyboard, fit } from "./keyboard.js";
+import { Teacher, Check, makeCheck } from "./teacher.js";
+import { SCRIPT, PRAISE, SAY, STARS, wasNote, goLeft, goRight, lookFor, catching, score, lastScore, lookAgain } from "./script.js";
 
 const $ = s => document.querySelector(s), view = $("#view"), tabs = $("#tabs"), sheet = $("#sheet"), shade = $("#shade");
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -18,14 +20,14 @@ const I = {
   drills: icon('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12h0"/>'), explore: icon('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 20v-7M15 20v-7M7.5 4v9h3V4M13.500 4v9h3V4"/>'),
   more: icon('<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>'), back: icon('<path d="M15 5l-7 7 7 7"/>'), check: icon('<path d="M5 13l4 4L19 7"/>'),
   play: icon('<path fill="currentColor" d="M7 4.500v15l12-7.500z"/>'), pause: icon('<path stroke-width="4" d="M8 6v12M16 6v12"/>'), start: icon('<path d="M6 5v14"/><path fill="currentColor" d="M19 5v14L9 12z"/>'),
-  sound: icon('<path d="M4 9.500v5h4l5 4v-13l-5 4zM16.500 9a4 4 0 010 6M19 6.500a8 8 0 010 11"/>'), swap: icon('<path d="M4 8h14l-4-4M20 16H6l4 4"/>'), left: icon('<path d="M14 6l-6 6 6 6"/>'), right: icon('<path d="M10 6l6 6-6 6"/>'),
+  hush: icon('<path d="M4 9.500v5h4l5 4v-13l-5 4zM17 9.500l5 5M22 9.500l-5 5"/>'), sound: icon('<path d="M4 9.500v5h4l5 4v-13l-5 4zM16.500 9a4 4 0 010 6M19 6.500a8 8 0 010 11"/>'), swap: icon('<path d="M4 8h14l-4-4M20 16H6l4 4"/>'), left: icon('<path d="M14 6l-6 6 6 6"/>'), right: icon('<path d="M10 6l6 6-6 6"/>'),
 };
 
 // ---------- What is remembered ----------
 const load = (k, d) => { try { return { ...d, ...JSON.parse(localStorage.getItem(k)) }; } catch { return d; } };
 const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
-const progress = load("progress", { lessons: [], stars: {}, misses: {}, seconds: {} });
-const prefs = load("prefs", { names: true, volume: 0.8, echo: true, view: "score", tab: "learn", hideInstall: false });
+const progress = load("progress", { lessons: [], stars: {}, misses: {}, seconds: {}, check: null });
+const prefs = load("prefs", { names: true, volume: 0.8, echo: true, view: "score", tab: "learn", hideInstall: false, voice: true, voiceURI: "", slow: false });
 let imported = Object.values(load("songs", {})).map(revive);
 const save = () => store("progress", progress), savePrefs = () => store("prefs", prefs);
 const today = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")).join("-"); };
@@ -37,13 +39,15 @@ function played() { // counts time between notes, ignoring breaks longer than te
 
 // ---------- Notes in and out ----------
 const piano = new Piano(); piano.setVolume(prefs.volume);
+const teacher = new Teacher(prefs, piano);
 const held = new Set(), auto = new Map();
 let screen = null, lastAuto = 0, demoTimers = [];
 const kb = new Keyboard($("#piano"), (n, on) => note(n, on, "touch")); kb.names = prefs.names;
 const wide = () => innerWidth > innerHeight;
 
 function note(n, on, source, velocity = 0.75) {
-  if (source === "mic" && on && (auto.size || performance.now() - lastAuto < 500)) return; // that was the app itself
+  if (source === "mic" && on && (auto.size || teacher.heard || performance.now() - lastAuto < 500)) return; // that was the app itself
+  if (on) teacher.stop(); // she stops talking when you play
   if (on) {
     held.add(n);
     if (source !== "mic" && (source !== "midi" || prefs.echo)) piano.on(n, velocity);
@@ -55,12 +59,12 @@ function autoOn(n, hand = "right", loud = true) { lastAuto = performance.now(); 
 function autoOff(n) { if (auto.delete(n)) { lastAuto = performance.now(); if (!held.has(n)) piano.off(n); kb.paint(held, auto); } }
 function stopAuto() { demoTimers.forEach(clearTimeout); demoTimers = []; [...auto.keys()].forEach(autoOff); }
 function demo(steps, beat = 0.55) {
-  stopAuto(); piano.unlock();
+  stopAuto(); teacher.stop(); piano.unlock();
   steps.forEach((s, i) => demoTimers.push(setTimeout(() => s.forEach(n => autoOn(n)), i * beat * 1000 + 40), setTimeout(() => s.forEach(autoOff), (i + 0.9) * beat * 1000 + 40)));
 }
 for (const t of ["touchend", "pointerup", "click", "keydown"]) addEventListener(t, () => piano.unlock(), { capture: true, passive: true });
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) { kb.lift(); stopAuto(); screen?.hidden?.(); if (mic.on) { mic.stop(); piano.session("playback"); } } else { piano.ctx && piano.unlock(); awake(); if (screen?.name === "more") screen.draw(); }
+  if (document.hidden) { teacher.stop(); kb.lift(); stopAuto(); screen?.hidden?.(); if (mic.on) { mic.stop(); piano.session("playback"); } } else { piano.ctx && piano.unlock(); awake(); if (screen?.name === "more") screen.draw(); }
 });
 const mic = new Mic((n, on) => note(n, on, "mic"));
 
@@ -82,11 +86,11 @@ async function awake() { try { if (screen?.piano && !document.hidden && (!lock |
 // ---------- Moving between screens ----------
 const TABS = { learn: "Learn", songs: "Songs", drills: "Drills", explore: "Explore", more: "More" };
 function show(s) {
-  closeSheet(); screen?.close?.(); stopAuto(); kb.lift();
+  closeSheet(); screen?.close?.(); teacher.stop(); stopAuto(); kb.lift();
   screen = s; kb.hints = new Map();
   $("#piano").hidden = !s.piano; tabs.hidden = !s.tab;
   tabs.innerHTML = Object.entries(TABS).map(([k, v]) => `<button data-do="tab" data-v="${k}" ${s.tab === k ? 'aria-current="page"' : ""}>${I[k]}${v}</button>`).join("");
-  s.draw(); layout(); awake();
+  s.opened?.(); s.draw(); layout(); awake();
 }
 function open(s) { history.pushState({ deep: true }, ""); show(s); }
 function tab(k) { prefs.tab = k; savePrefs(); show({ learn: Learn, songs: Songs, drills: Drills, explore: Explore, more: More }[k]()); }
@@ -102,7 +106,9 @@ function closeSheet() { sheet.hidden = shade.hidden = true; sheetDraw = null; }
 shade.onclick = closeSheet;
 
 const act = (el, e) => { const f = screen?.on?.[el.dataset.do] ?? common[el.dataset.do]; f?.(el.dataset.v ?? (el.type === "checkbox" ? el.checked : el.value), el, e); };
-const common = { tab, back: goBack, closeSheet, install: () => installPrompt?.prompt(), hideInstall: () => { prefs.hideInstall = true; savePrefs(); screen.draw(); } };
+const speaker = () => `<button class="icon" data-do="hush" aria-label="Sorrel's voice" aria-pressed="${prefs.voice}">${prefs.voice ? I.sound : I.hush}</button>`;
+function setVoice(on) { teacher.stop(); prefs.voice = on; savePrefs(); teacher.show(teacher.text, teacher.tone); if (on) teacher.again(); }
+const common = { sorrel: () => teacher.again(), hush: (v, el) => { setVoice(!prefs.voice); el.innerHTML = prefs.voice ? I.sound : I.hush; el.setAttribute("aria-pressed", prefs.voice); }, tab, back: goBack, closeSheet, install: () => installPrompt?.prompt(), hideInstall: () => { prefs.hideInstall = true; savePrefs(); screen.draw(); } };
 document.addEventListener("click", e => { const b = e.target.closest("button[data-do]"); if (b) act(b, e); });
 document.addEventListener("input", e => { if (e.target.dataset?.do && e.target.type !== "file") act(e.target, e); });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !sheet.hidden) closeSheet(); });
@@ -114,19 +120,35 @@ const head = (title, sub, extra = "") => `<header><button class="icon" data-do="
 
 // ---------- Learn ----------
 function Learn() {
-  return { name: "learn", tab: "learn", on: { lesson: id => open(Lesson(lessons.find(l => l.id === id))) },
+  return { name: "learn", tab: "learn", on: { lesson: id => open(Lesson(lessons.find(l => l.id === id))), check: () => open(CheckScreen()) },
     draw() {
       const next = lessons.find(l => !progress.lessons.includes(l.id)), mins = Math.floor((progress.seconds[today()] ?? 0) / 60);
+      teacher.last = [greeting(next), {}]; teacher.show(greeting(next));
       view.innerHTML = `<div class="scroll"><h1>Learn</h1><p class="sub small">${progress.lessons.length} of ${lessons.length} lessons done${mins ? ` · ${mins} min played today` : ""}</p>${installCard()}
-        ${next ? `<div class="next"><span class="dim small">${progress.lessons.length ? "Up next" : "Start here"}</span><h3>${next.title}</h3><button class="btn main" data-do="lesson" data-v="${next.id}">${progress.lessons.length ? "Continue" : "Begin"}</button></div>`
-          : `<div class="next"><h3>You've finished every lesson</h3><span class="dim">Keep going with Songs and Drills.</span></div>`}
+        <div class="next">${teacher.html()}${next ? `<h3>${next.title}</h3><button class="btn main" data-do="lesson" data-v="${next.id}">${progress.lessons.length ? "Continue" : "Begin"}</button>` : ""}
+          ${progress.lessons.length ? `<button class="btn ${next ? "" : "main"}" data-do="check" style="margin-top:${next ? 4 : 12}px">Check me</button>` : ""}</div>
         ${units.map((u, i) => `<h2>${u}</h2><div class="list">${lessons.filter(l => l.unit === i).map(l => { const d = progress.lessons.includes(l.id); return `<button class="row" data-do="lesson" data-v="${l.id}"><div><b>${l.title}</b></div><i class="tick ${d ? "done" : ""}" ${d ? 'role="img" aria-label="Done"' : ""}>${d ? I.check : ""}</i></button>`; }).join("")}</div>`).join("")}</div>`;
     } };
 }
+/** What she says on the first screen, from how things have been going. */
+function greeting(next) {
+  const c = progress.check, hard = Object.entries(progress.misses).sort((a, b) => b[1] - a[1])[0];
+  if (!progress.lessons.length) return SAY.first;
+  if (c?.weak?.length) { const l = lessons.find(x => x.id === c.weak[0]); return `${lastScore(c.right)} ${lookAgain(l.title)}`; }
+  if (hard?.[1] >= 3) return `${catching(hard[0].replace(/-?\d+$/, ""))} ${SAY.reading}`;
+  return next ? SAY.welcome : SAY.allDone;
+}
+/** "That was D. Go left to C." Which way to go is what a beginner needs. */
+function correction(n, want, fifths, any, showing) {
+  const was = Pitch.spell(n, fifths).name, near = want.reduce((a, b) => Math.abs(b - n) < Math.abs(a - n) ? b : a), name = Pitch.spell(near, fifths).name;
+  const far = near % 12 === n % 12 ? `${SAY.octave} ${near < n ? SAY.left : SAY.right}` : `${wasNote(was)} ${any ? lookFor(name) : (near < n ? goLeft : goRight)(name)}`;
+  return far + (showing ? " " + SAY.blue : "");
+}
 function Lesson(l) {
-  let at = 0, step = 0, wrong = 0, slips = 0, done = false, tried = new Set(), msg = "", tone = "", timer;
+  let at = 0, step = 0, wrong = 0, slips = 0, done = false, tried = new Set(), timer, nudge;
   const page = () => l.pages[at], task = () => page().task, playing = () => task()?.kind === "play" && !done;
-  const go = n => { clearTimeout(timer); stopAuto(); at = n; step = wrong = slips = 0; msg = ""; tone = ""; tried = new Set(); done = !task(); s.draw(); layout(); };
+  const tell = () => { const t = task(); teacher.say(SCRIPT[l.id][at] + (t?.kind === "quiz" ? " " + t.q : ""), { speak: [SCRIPT[l.id][at], ...(t?.kind === "quiz" ? [t.q] : [])] }); clearTimeout(nudge); if (t?.kind === "play") nudge = setTimeout(() => { if (playing() && !step && !wrong && !teacher.talking && !auto.size) teacher.say(SAY.nudge); }, 30000); };
+  const go = n => { clearTimeout(timer); stopAuto(); at = n; step = wrong = slips = 0; tried = new Set(); done = !task(); tell(); s.draw(); layout(); };
   const s = { name: "lesson", piano: true,
     range() {
       const p = page(), ns = [...p.keys.map(k => k.midi), ...p.staff.flat().map(x => x.midi), ...(task()?.steps?.flat() ?? [])];
@@ -134,11 +156,11 @@ function Lesson(l) {
     },
     draw() {
       const p = page(), t = task(), last = at === l.pages.length - 1;
-      view.innerHTML = `${head(l.title, `Step ${at + 1} of ${l.pages.length}`)}<div class="dots">${l.pages.map((_, i) => `<i class="${i <= at ? "on" : ""}"></i>`).join("")}</div>
+      view.innerHTML = `${head(l.title, `Step ${at + 1} of ${l.pages.length}`, speaker())}<div class="dots">${l.pages.map((_, i) => `<i class="${i <= at ? "on" : ""}"></i>`).join("")}</div>
         <div class="lesson"><div class="words"><h3>${p.title}</h3>${rich(p.text)}
           ${t?.kind === "quiz" ? `<p><b>${esc(t.q)}</b></p><div class="options">${t.options.map((o, i) => `<button class="btn ${tried.has(i) ? (i === t.answer ? "right" : "wrong") : ""}" data-do="answer" data-v="${i}">${esc(o)}</button>`).join("")}</div>` : ""}</div>
         <div class="side">${p.staff.length ? `<div class="staffbox"><canvas id="staff" style="height:${p.clef === "grand" ? 190 : 118}px"></canvas></div>` : ""}
-        <div class="foot">${t ? `<div class="msg ${tone}" role="status">${esc(msg)}</div>` : ""}<div class="btns">${at ? `<button class="btn" data-do="prev" style="flex:.6">Back</button>` : ""}
+        <div class="foot">${teacher.html()}<div class="btns">${at ? `<button class="btn" data-do="prev" style="flex:.6">Back</button>` : ""}
           ${t?.kind === "play" ? `<button class="btn" data-do="hear">Hear it</button>` : ""}<button class="btn ${done ? "main" : ""}" data-do="next">${done ? (last ? "Finish" : "Next") : "Skip"}</button></div></div></div></div>`;
       s.paint();
     },
@@ -150,31 +172,81 @@ function Lesson(l) {
       if (playing() && !task().any && (p.keys.length || slips >= 2)) for (const n of now) h.set(n, { label: h.get(n)?.label ?? Pitch.spell(n, p.fifths).name, color: held.has(n) ? "good" : "right" });
       else if (slips >= 2 && playing()) for (const n of now) h.set(n, { label: Pitch.spell(n).name, color: "right" });
       kb.show(h);
-      const m = $(".msg"); if (m) { m.textContent = msg; m.className = "msg " + tone; }
     },
     press(n) {
       if (!playing()) return;
-      const t = task(), want = t.steps[step], same = w => t.any ? w % 12 === n % 12 : w === n, names = want.map(w => Pitch.spell(w, page().fifths).name).join(" + ");
-      if (!want.some(same)) { wrong++; slips++; msg = `That was ${Pitch.spell(n, page().fifths).name}. Look for ${names}.`; tone = "bad"; return s.paint(); }
+      const t = task(), want = t.steps[step], same = w => t.any ? w % 12 === n % 12 : w === n, showing = () => slips >= 2 || page().keys.length > 0 && !t.any;
+      if (!want.some(same)) { wrong++; slips++; teacher.say(correction(n, want.filter(w => !held.has(w)).length ? want.filter(w => !held.has(w)) : want, page().fifths, t.any, slips >= 2 && showing()), { tone: "bad" }); return s.paint(); }
       if (want.every(w => t.any ? [...held].some(h => h % 12 === w % 12) : held.has(w))) {
-        step++; slips = 0; msg = `${step} of ${t.steps.length}`; tone = "";
-        if (step === t.steps.length) { done = true; msg = wrong ? "Done. Nicely found." : "Perfect."; tone = "good"; timer = setTimeout(() => s.draw(), 150); }
-      } else { msg = "Hold it, and add the rest."; tone = ""; }
+        step++; slips = 0;
+        if (step === t.steps.length) { done = true; teacher.say(wrong ? PRAISE.done() : PRAISE.clean(), { tone: "good" }); timer = setTimeout(() => s.draw(), 150); } else teacher.show(`${step} of ${t.steps.length}`);
+      } else teacher.show("Hold it, and add the rest.");
       s.paint();
     },
     release() { if (playing()) s.paint(); },
     on: {
       hear: () => demo(task().steps, task().steps[0].length > 1 ? 0.9 : 0.5), prev: () => go(at - 1),
-      answer(v) { const t = task(), i = +v; if (done) return; tried.add(i); done = i === t.answer; msg = done ? "Yes. " + t.why : "Not that one. Try again."; tone = done ? "good" : "bad"; s.draw(); },
+      answer(v) { const t = task(), i = +v; if (done) return; tried.add(i); done = i === t.answer; teacher.say(done ? "Yes! " + t.why : SAY.notThat, { speak: done ? ["Yes, that's right!", t.why] : null, tone: done ? "good" : "bad", rest: done ? t.why : undefined }); s.draw(); },
       next() {
         if (at < l.pages.length - 1) return go(at + 1);
         if (!progress.lessons.includes(l.id)) { progress.lessons.push(l.id); save(); navigator.storage?.persist?.(); }
         goBack();
       } },
-    close() { clearTimeout(timer); } };
-  done = !task();
+    close() { clearTimeout(timer); clearTimeout(nudge); } };
+  done = !task(); s.opened = tell;
   return s;
 }
+
+// ---------- Sorrel's check ----------
+function CheckScreen() {
+  const weakOf = c => [...new Set(c.missed)];
+  let c = null, timer, showing = false, mine = false; // mine: this screen turned the microphone on
+  const ask = (before = "") => { showing = false; teacher.say(before + c.q.say, { rest: c.q.show }); s.draw(); };
+  const start = () => { c = new Check(makeCheck(progress.lessons, progress.check?.weak)); ask(SAY.listen + " "); };
+  const forward = () => { clearTimeout(timer); if (c.next()) ask(); else finish(); };
+  function finish() {
+    const n = c.right, t = c.qs.length, w = lessons.find(l => l.id === c.worst);
+    progress.check = { right: n, total: t, weak: weakOf(c), day: today() }; save();
+    teacher.say(score(n) + " " + (n === t ? SAY.noSlip : `${n >= t * 0.7 ? SAY.goodWork : SAY.noHarm} ${lookAgain(w.title)}`), { tone: n === t ? "good" : "", rest: n === t ? SAY.noSlip : lookAgain(w.title) });
+    s.draw();
+  }
+  const s = { name: "check", piano: true, get check() { return c; },
+    range: () => fit([60, 83], wide()),
+    opened() { c = null; teacher.say(SAY.ready); },
+    draw() {
+      let body;
+      if (!c) body = `<div class="tools col"><button class="btn main" data-do="here">Play on the screen</button><button class="btn" data-do="real">${mic.on ? "Play my piano (listening)" : "Play my piano, by microphone"}</button></div>`;
+      else if (c.over) { const w = c.worst; body = `<div class="big">${c.right} of ${c.qs.length}</div><div class="tools">${w ? `<button class="btn main" data-do="review" data-v="${w}">Review the lesson</button>` : ""}<button class="btn ${w ? "" : "main"}" data-do="here">Check me again</button></div>`; }
+      else body = `${c.q.staff ? `<canvas id="staff" style="height:130px"></canvas>` : ""}<div class="ask">${esc(c.q.show)}</div><div class="tools"><button class="btn" data-do="sayAgain">Say it again</button><button class="btn" data-do="reveal">Show me</button><button class="btn" data-do="skip">Skip</button></div>`;
+      view.innerHTML = `${head("Check me", c && !c.over ? `Question ${c.at + 1} of ${c.qs.length}${mic.on ? " · listening to your piano" : ""}` : "", speaker())}<div class="drill check">${body}${teacher.html()}</div>`;
+      s.paint();
+    },
+    paint() {
+      const h = new Map(), q = c && !c.over ? c.q : null, el = $("#staff");
+      if (q && el) drawStaff(el, { columns: [[q.staff]], clef: q.clef, done: c.solved ? 1 : 0, sp: 9.5 });
+      if (q && (showing || c.solved)) { const now = c.solved ? q.steps.flat() : q.steps[c.step]; for (const p of q.keys) if (now.includes(p.midi % 12)) { let m = p.midi; while (m < 60) m += 12; h.set(m, { label: p.name, color: c.solved ? "good" : "right" }); } }
+      kb.show(h);
+    },
+    press(n) {
+      if (!c || c.over) return;
+      const r = c.press(n, held, mic.on);
+      if (r === "wrong") { if (c.slips >= 2) showing = true; teacher.say(`${wasNote(Pitch.spell(n).name)} ${showing ? SAY.playBlue : SAY.again}`, { tone: "bad" }); }
+      if (r === "right") { teacher.say(PRAISE.yes(), { tone: "good" }); teacher.after(() => { timer = setTimeout(forward, 500); }); }
+      if (r === "part" && c.q.steps.length > 1) teacher.show(`${c.step} of ${c.q.steps.length}`); else if (r === "part") teacher.show("Yes. Now the rest.");
+      s.paint();
+    },
+    hidden() { clearTimeout(timer); if (c?.solved) timer = setTimeout(forward, 300); },
+    on: { here: () => { if (mic.on) stopMic(); start(); }, sayAgain: () => teacher.say(c.q.say, { rest: c.q.show }), reveal() { c.giveUp(); showing = true; teacher.say(SAY.here); s.paint(); },
+      skip() { if (!c.solved) { c.giveUp(); forward(); } }, review: id => { history.replaceState({ deep: true }, ""); show(Lesson(lessons.find(l => l.id === id))); },
+      async real() { const was = mic.on, problem = was ? "" : await startMic(); mine = !was && mic.on; if (screen !== s) { if (mine) stopMic(); return; } if (problem) teacher.say(problem, { tone: "bad" }); else start(); } },
+    close() { clearTimeout(timer); if (mine && mic.on) stopMic(); } };
+  return s;
+}
+async function startMic() {
+  try { piano.unlock(); piano.session("play-and-record"); await mic.start(piano.ctx); return ""; }
+  catch (e) { piano.session("playback"); return e.name === "NotAllowedError" ? SAY.micOff : SAY.micFailed; }
+}
+function stopMic() { mic.stop(); piano.session("playback"); }
 
 // ---------- Songs ----------
 function Songs() {
@@ -204,8 +276,10 @@ function SongScreen(song) {
   let raf = 0, last = 0;
   const host = { autoOn, autoOff, stopAuto, click: a => piano.click(a), lag: () => piano.lag, changed: () => { if (s.p && $("#score")) s.refresh(); },
     record(id, n) { if (n > (progress.stars[id] ?? 0)) { progress.stars[id] = n; save(); } } };
-  const both = song.hasLeft && song.hasRight;
+  const both = song.hasLeft && song.hasRight, whole = () => s.p.firstBar === 1 && s.p.lastBar === song.barCount;
+  let told = null;
   const s = { name: "song", piano: true,
+    opened() { teacher.say(song.tip || SAY.ownSong); },
     range() { const p = s.p, ns = song.notes.filter(n => p.inRange(n) && (p.mode === "listen" || p.mine(n) )).map(n => n.midi); return fit(ns, wide()); },
     draw() {
       view.innerHTML = `<div class="song" data-view="${prefs.view}">${head(song.title, song.composer, `<div class="modes wideonly">${seg("mode", MODES, s.p.mode)}</div><div class="bar wideonly" id="bar2"></div>
@@ -224,15 +298,17 @@ function SongScreen(song) {
         layout();
       }
       const text = r ? "" : p.feedback || (p.running ? "" : p.mode === "wait" ? song.tip || "Play the highlighted key to begin." : p.mode === "listen" ? "Press play to hear it." : "Press play. You get one bar of clicks first.");
-      const pill = $(".pill"); pill.hidden = !text; pill.textContent = text;
-      $("#result").innerHTML = r ? `<div class="result">${r.mode === "tempo" ? `${stars(r.stars)}<h3>${Math.round(r.accuracy * 100)}% · ${r.hit} of ${r.total} notes</h3>` : "<h3>You played it all the way through</h3>"}<span class="dim">${advice(r)}</span><div class="btns" style="margin-top:8px"><button class="btn" data-do="rewind">Done</button><button class="btn main" data-do="again">Play again</button></div></div>` : "";
+      const pill = $(".pill"); pill.hidden = !text; pill.innerHTML = `<i class="face"></i><span>${esc(text)}</span>`;
+      if (r && told !== r) { told = r; teacher.say((r.mode === "tempo" ? STARS[r.stars] + " " : "") + advice(r) + (r.bar ? " " + SAY.hardBar : "")); }
+      $("#result").innerHTML = r ? `<div class="result">${r.mode === "tempo" ? `<h3>${stars(r.stars)} ${Math.round(r.accuracy * 100)}% · ${r.hit} of ${r.total}</h3>` : `<h3>${r.wrong ? `${r.wrong} wrong ${r.wrong === 1 ? "note" : "notes"}` : "You played it all the way through"}</h3>`}<div class="teach"><button class="sorrel" data-do="sorrel" aria-label="Sorrel. Tap to hear that again"><i></i></button><div class="says" data-fixed="1">${advice(r)}</div></div><div class="btns" style="margin-top:4px">${r.bar ? `<button class="btn full" data-do="hardBar" data-v="${r.bar}">Practise bar ${r.bar} alone</button>` : whole() ? "" : `<button class="btn full" data-do="whole">Back to the whole song</button>`}<button class="btn" data-do="rewind">Done</button><button class="btn main" data-do="again">Play again</button></div></div>` : "";
       s.hints(); s.paint();
     },
     hints() { kb.show(new Map(s.p.wanted.map(n => [n.midi, { label: n.finger ?? n.pitch.name, color: n.hand }]))); },
     paint() { if (!$("#score")) return; if ($("#score").clientHeight) drawScore($("#score"), s.p); if ($("#falling").clientHeight) drawFalling($("#falling"), s.p, kb.layout); },
-    press(n) { s.p.press(n); }, hidden() { s.p.pause(); },
+    press(n) { const w = s.p.wrong; s.p.press(n); if (s.p.mode === "wait" && s.p.wrong > w && !s.p.result) { teacher.say(s.p.feedback, { tone: "bad", speak: [s.p.aloud] }); } }, hidden() { s.p.pause(); },
     on: {
-      play: () => s.p.toggle(), rewind: () => s.p.rewind(), again: () => { s.p.rewind(); if (s.p.mode !== "wait") s.p.play(); }, mode: v => { s.p.set({ mode: v }); layout(); }, hands: v => { s.p.set(s.p.mode === "listen" ? { mode: "wait", hands: v } : { hands: v }); layout(); if (sheetDraw) sheet.innerHTML = sheetDraw(); },
+      hardBar: v => { teacher.stop(); s.p.set({ mode: "wait", firstBar: +v, lastBar: +v }); layout(); }, whole: () => { teacher.stop(); s.p.set({ firstBar: 1, lastBar: song.barCount }); layout(); },
+      play: () => { teacher.stop(); s.p.toggle(); }, rewind: () => s.p.rewind(), again: () => { teacher.stop(); s.p.rewind(); if (s.p.mode !== "wait") s.p.play(); }, mode: v => { s.p.set({ mode: v }); layout(); }, hands: v => { s.p.set(s.p.mode === "listen" ? { mode: "wait", hands: v } : { hands: v }); layout(); if (sheetDraw) sheet.innerHTML = sheetDraw(); },
       view() { prefs.view = prefs.view === "score" ? "falling" : "score"; savePrefs(); $(".song").dataset.view = prefs.view; layout(); },
       speed(v) { s.p.set({ speed: v / 100 }); $("#bpm").textContent = Math.round(song.bpm * s.p.speed) + " bpm"; }, metronome: v => s.p.set({ metronome: v }), loop: v => s.p.set({ loop: v }),
       firstBar(v) { s.p.set({ firstBar: +v, lastBar: Math.max(+v, s.p.lastBar) }); layout(); sheet.innerHTML = sheetDraw(); }, lastBar(v) { s.p.set({ lastBar: +v, firstBar: Math.min(+v, s.p.firstBar) }); layout(); sheet.innerHTML = sheetDraw(); },
@@ -267,6 +343,8 @@ function Drills() {
 }
 function DrillScreen(kind) {
   let shift = 0, d = null;
+  /** Does something in the drill and says what came of it. */
+  const judge = f => { const was = d.step, old = d.message; f(); if (d.message && (d.message !== old || d.step === was)) teacher.say((d.solved && kind === "chords" ? "Yes! " : "") + d.message, { speak: d.solved && kind === "chords" ? [PRAISE.yes()] : null, tone: d.solved ? "good" : "bad" }); else if (!d.message && d.step !== was) teacher.show(`${d.step} of ${d.run.length}`); };
   const s = { name: "drill", piano: kind !== "ear",
     range() {
       let ns = [60, 71];
@@ -285,7 +363,7 @@ function DrillScreen(kind) {
       if (kind === "scales") body = `<div class="big">${d.up[0].name} ${d.type.toLowerCase()}</div><p class="dim">${d.solved ? "" : d.rightHand ? "Right hand, up and back down" : "Left hand, up and back down"}</p>`;
       const buttons = d.solved && kind === "scales" ? `<button class="btn main" data-do="skip">Go again</button>` : kind === "scales" ? "" : `${kind !== "ear" ? `<button class="btn" data-do="reveal">Show me</button>` : ""}<button class="btn" data-do="skip">Skip</button>`;
       view.innerHTML = `${head(DRILLS[kind].name, d.total ? `${d.right} of ${d.total} right first time` : "", tools + `<button class="icon" data-do="options" aria-label="Drill options">${I.more}</button>`)}
-        <div class="drill">${body}<div class="msg ${d.solved ? "good" : d.message ? "bad" : ""}" role="status">${esc(d.message)}</div><div class="tools">${buttons}</div></div>`;
+        <div class="drill">${body}${teacher.html()}<div class="tools">${buttons}</div></div>`;
       s.paint();
     },
     paint() {
@@ -295,9 +373,10 @@ function DrillScreen(kind) {
       if (kind === "scales" && d.showKeys) { const f = fingering(d.root, d.type, d.rightHand); d.up.forEach((p, i) => h.set(p.midi, { label: f ? f[i] : p.name, color: "soft" })); if (!d.solved) { const w = d.run[d.step].midi; h.set(w, { ...h.get(w), color: d.rightHand ? "right" : "left" }); } }
       if (s.piano) kb.show(h);
     },
-    press: n => d.press(n),
+    opened() { teacher.say({ reading: SAY.drillReading, ear: SAY.drillEar, chords: SAY.drillChords, scales: SAY.drillScales }[kind]); },
+    press(n) { judge(() => d.press(n)); },
     on: {
-      hear: () => d.hear(), answer: v => d.answer(+v), skip: () => d.next(), reveal: () => { d.reveal = true; d.first = false; s.paint(); }, lower: () => { shift--; layout(); }, higher: () => { shift++; layout(); },
+      hear: () => { teacher.stop(); d.hear(); }, answer: v => judge(() => d.answer(+v)), skip: () => { teacher.stop(); d.next(); teacher.show(""); }, reveal: () => { d.reveal = true; d.first = false; s.paint(); }, lower: () => { shift--; layout(); }, higher: () => { shift++; layout(); },
       ...Object.fromEntries(["clef", "type", "root", "rightHand", "ledger", "exact", "hard", "showKeys"].map(k => [k, v => { d.set({ [k]: k === "root" ? +v : k === "rightHand" ? v === "true" : v }); shift = 0; layout(); if (sheetDraw) sheet.innerHTML = sheetDraw(); }])),
       options() {
         openSheet(() => `<h3>Drill options</h3>${{ reading: () => `<div class="set"><span>Clef</span>${seg("clef", { treble: "Treble", bass: "Bass", both: "Both" }, d.clef)}</div>${toggle("ledger", "Notes above and below the staff", d.ledger)}${toggle("exact", "Must be the right octave", d.exact)}`,
@@ -305,7 +384,7 @@ function DrillScreen(kind) {
           scales: () => `<div class="set"><span>Start on</span>${pickList("root", ROOTS.map((r, i) => [i, r]), d.root, "Root")}</div><div class="set"><span>Scale</span>${pickList("type", Object.keys(SCALES).map(k => [k, k]), d.type, "Scale")}</div><div class="set"><span>Hand</span>${seg("rightHand", { false: "Left", true: "Right" }, d.rightHand)}</div>${toggle("showKeys", "Show keys and fingers", d.showKeys)}` }[kind]()}<button class="btn main" style="width:100%;margin-top:12px" data-do="closeSheet">Done</button>`);
       } },
     close() { clearTimeout(d.timer); d.host.changed = () => {}; } };
-  d = new Drill(kind, { misses: progress.misses, saved: save, hear: x => demo(x, 0.65), held: () => held, changed: () => { if (d && screen === s) { s.draw(); layout(); } } });
+  d = new Drill(kind, { misses: progress.misses, saved: save, hear: x => setTimeout(() => { if (screen === s) teacher.after(() => demo(x, 0.65)); }), held: () => held, changed: () => { if (d && screen === s) { s.draw(); layout(); } } });
   return s;
 }
 
@@ -353,10 +432,12 @@ function More() {
   let note1 = "", raf = 0;
   const s = { name: "more", tab: "more",
     draw() {
-      const top = $(".scroll")?.scrollTop ?? 0, keep = s.drawn;
+      const top = $(".scroll")?.scrollTop ?? 0, keep = s.drawn, voices = teacher.voices;
       const state = { ready: "Everything is saved on this phone. Works offline.", checking: "Saving the app for offline use…", failed: "Not saved for offline use yet. Open the app once with a good connection.", none: "This browser can't save the app for offline use." }[offline];
       view.innerHTML = `<div class="scroll guide"><h1>More</h1>
         <h2>Offline</h2><div class="list"><div class="row"><i class="tick ${offline === "ready" ? "done" : ""}">${offline === "ready" ? I.check : ""}</i><div>${state}</div></div></div>${installed() ? "" : `<div class="next"><h3>Put it on your home screen</h3>${installSteps()}</div>`}
+        <h2>Sorrel, your teacher</h2><div class="list"><div class="row"><div>${teacher.html("She explains each step, listens to what you play and tells you what to fix.")}</div></div>
+          <div class="row"><div>${toggle("voiceOn", "Speak out loud", prefs.voice)}${voices.length || teacher.recording.state !== "failed" ? `<div class="set"><span>Voice</span>${pickList("voice", [...(teacher.recording.state === "failed" ? [] : [["", "Sorrel"]]), ...voices.map(v => [esc(v.voiceURI), esc(v.name.replace(/^Microsoft |^Google /, "") + (v.localService ? "" : " (needs internet)"))])], teacher.own ? "" : teacher.voice?.voiceURI, "Voice")}</div>${teacher.own ? "" : `<div class="set"><span>Pace</span>${seg("slow", { true: "Slow", false: "Normal" }, prefs.slow)}</div>`}<button class="btn" style="width:100%" data-do="hearHer">Hear her</button>` : `<p class="small dim">No English voice found on this phone yet. You can add one in the phone's speech settings. Until then she writes instead.</p>`}</div></div></div>
         <h2>Sound</h2><div class="list"><div class="row"><div><label for="vol">Piano volume</label><input id="vol" type="range" min="0" max="100" value="${prefs.volume * 100}" data-do="volume"></div></div><div class="row"><div>${toggle("names", "Letter names on the keys", prefs.names)}</div></div></div>
         <h2>Connect a piano</h2><div class="list">
           <div class="row"><div><b>Real piano, by microphone</b><span>Hears one note at a time. Nothing is recorded or sent anywhere.</span>${mic.on ? `<div class="level" style="margin-top:10px"><i></i></div>` : ""}<button class="btn" style="margin-top:10px;width:100%" data-do="mic">${mic.on ? "Stop listening" : "Start listening"}</button></div></div>
@@ -368,24 +449,26 @@ function More() {
       if (mic.on) { const f = () => { const i = $(".level i"); if (i) { i.style.width = mic.level * 100 + "%"; raf = requestAnimationFrame(f); } }; f(); }
     },
     on: {
+      voiceOn: v => setVoice(v), voice(v) { prefs.voiceURI = v; savePrefs(); s.draw(); teacher.say(HELLO); }, slow(v) { prefs.slow = v === "true"; savePrefs(); s.draw(); teacher.say(HELLO); }, hearHer: () => { if (!prefs.voice) { setVoice(true); s.draw(); } teacher.say(HELLO); }, sorrel: () => teacher.say(HELLO),
       volume(v) { prefs.volume = v / 100; piano.setVolume(prefs.volume); savePrefs(); }, names(v) { prefs.names = v; kb.names = v; savePrefs(); }, echo(v) { prefs.echo = v; savePrefs(); },
       async midi() { note1 = await connectMIDI() ?? ""; if (screen === s) s.draw(); },
       async mic() {
         note1 = "";
-        if (mic.on) { mic.stop(); piano.session("playback"); }
-        else try { piano.unlock(); piano.session("play-and-record"); await mic.start(piano.ctx); }
-        catch (e) { piano.session("playback"); note1 = e.name === "NotAllowedError" ? "Microphone access is off. Allow it for this app in your phone's settings." : "The microphone couldn't start. Try again."; }
+        if (mic.on) stopMic(); else note1 = await startMic();
         if (screen === s) s.draw();
       } },
     close() { cancelAnimationFrame(raf); } };
   return s;
 }
+const HELLO = SAY.hello;
+teacher.onvoices = () => { if (screen?.name === "more" && !teacher.talking) screen.draw(); };
 const GUIDE = [
   ["Where to start", "Open **Learn** and take the lessons in order. Ten minutes a day is plenty."],
+  ["Learning with Sorrel", "She talks you through every lesson. Tap her to hear it again, or start playing and she stops. **Check me** on the Learn screen asks eight questions from the lessons you've finished, then tells you what to go back to.\n\nHer voice is saved in the app, so she works offline. You can switch to one of your phone's voices above."],
   ["Holding the phone", "Lay it flat on a table so your fingers can reach the keys. Turn it sideways when a song uses both hands."],
   ["Colors on the keys", "**Blue** is your right hand and **orange** is your left. The number is the finger to use: thumb is 1, little finger is 5. If there's a letter instead, it's the note's name."],
   ["Practising a song", "**Listen** plays it to you. **Wait for me** stops at every note until you find it. **In time** gives you one bar of clicks, then scores you.\n\nStart with one hand in Wait for me. The options button sets the tempo and loops a few hard bars."],
-  ["No sound?", "Turn up the volume while a note is playing. Wireless headphones add a delay, so use the speaker or a cable for In time."],
+  ["No sound?", "Turn up the volume while a note is playing. If Sorrel is quiet, check that **Speak out loud** is on above. Wireless headphones add a delay, so use the speaker or a cable for In time."],
   ["Your progress", "Lessons, stars and your own songs are kept on this phone only. They don't sync with the Mac app, and deleting the app deletes them."],
 ];
 
@@ -405,4 +488,4 @@ async function goOffline() {
 history.replaceState(null, "");
 tab(TABS[prefs.tab] ? prefs.tab : "learn");
 goOffline();
-if (["localhost", "127.0.0.1"].includes(location.hostname)) window.dev = { get screen() { return screen; }, note, kb, piano, open, progress, SongScreen, Lesson, DrillScreen, lessons, songs, mic, tab };
+if (["localhost", "127.0.0.1"].includes(location.hostname)) window.dev = { get screen() { return screen; }, note, kb, piano, open, progress, SongScreen, Lesson, DrillScreen, lessons, songs, mic, tab, teacher, CheckScreen, Check, makeCheck, SCRIPT, prefs };

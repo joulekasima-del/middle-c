@@ -1,5 +1,6 @@
 // Playing a song: listen, wait for me, or in time. A port of the Mac app's Practice.swift.
 import { Pitch } from "./theory.js";
+import { SAY, wasNote, lookFor } from "./script.js";
 import { barStart, barEnd } from "./music.js";
 
 export class Practice {
@@ -21,7 +22,7 @@ export class Practice {
 
   rewind() {
     this.pause();
-    Object.assign(this, { marks: new Map(), result: null, wrong: 0, early: 0, late: 0, group: 0, feedback: "", groups: [] });
+    Object.assign(this, { marks: new Map(), result: null, wrong: 0, early: 0, late: 0, group: 0, feedback: "", groups: [], trouble: {} });
     for (const n of this.song.notes) if (this.mine(n) && this.inRange(n)) {
       const l = this.groups.at(-1);
       if (l && Math.abs(l.start - n.start) < 0.03) l.notes.push(n); else this.groups.push({ start: n.start, notes: [n] });
@@ -32,6 +33,9 @@ export class Practice {
     if (this.mode === "wait") this.accompany(this.groups[0]?.start ?? this.from, false);
     this.host.changed();
   }
+  /** Keeps count of the bars that go wrong, so the teacher can say where to work. */
+  slip(beat) { const b = Math.min(this.song.barCount, Math.max(1, Math.floor((beat - this.song.pickup) / this.song.barLength + 0.001) + 1)); this.trouble[b] = (this.trouble[b] ?? 0) + 1; }
+  get hardBar() { const [b, n] = Object.entries(this.trouble).sort((a, b) => b[1] - a[1])[0] ?? []; return n >= 2 && this.lastBar > this.firstBar ? +b : null; }
   toggle() { this.running ? this.pause() : this.play(); }
   play() {
     if (this.result || this.beat >= this.to - 0.01) this.rewind();
@@ -66,7 +70,7 @@ export class Practice {
     this.release(beats);
     if (this.mode === "tempo") {
       let missed = null;
-      for (const g of this.groups) { if (g.start >= b - this.window - this.slack) break; for (const n of g.notes) if (!this.marks.has(n.id)) { this.marks.set(n.id, "missed"); missed = n; } }
+      for (const g of this.groups) { if (g.start >= b - this.window - this.slack) break; for (const n of g.notes) if (!this.marks.has(n.id)) { this.marks.set(n.id, "missed"); this.slip(n.start); missed = n; } }
       if (missed) { this.feedback = "Missed " + missed.pitch.name; this.host.changed(); }
     }
     if (b >= this.to + (this.mode === "tempo" ? this.window + this.slack : 0)) this.finish();
@@ -100,9 +104,9 @@ export class Practice {
       const hit = g.notes.filter(n => n.midi === note && !this.marks.has(n.id));
       if (!hit.length) {
         if (g.notes.some(n => n.midi === note)) return;
-        this.wrong++;
+        this.wrong++; this.slip(g.start);
         const w = this.wanted;
-        this.feedback = `${name} is ${note < w[0].midi ? "too low" : "too high"}. Look for ${w.map(n => n.pitch.name).join(" + ")}.`;
+        const where = `${wasNote(name)} ${note < w[0].midi ? SAY.low : SAY.high}`; this.feedback = `${where} Look for ${w.map(n => n.pitch.name).join(" + ")}!`; this.aloud = `${where} ${w.length > 1 ? SAY.glowing : lookFor(w[0].pitch.name)}`;
       } else {
         this.feedback = "";
         for (const n of hit) this.marks.set(n.id, "hit");
@@ -132,16 +136,16 @@ export class Practice {
     if (this.mode === "listen") return this.rewind();
     if (this.mode === "tempo") this.pause();
     const accuracy = total ? hit / Math.max(total, hit + this.wrong) : 0;
-    const r = this.result = { hit, total, wrong: this.wrong, early: this.early, late: this.late, mode: this.mode, accuracy, stars: accuracy >= 0.95 ? 3 : accuracy >= 0.8 ? 2 : accuracy >= 0.6 ? 1 : 0 };
+    const r = this.result = { hit, total, wrong: this.wrong, early: this.early, late: this.late, mode: this.mode, bar: this.hardBar, accuracy, stars: accuracy >= 0.95 ? 3 : accuracy >= 0.8 ? 2 : accuracy >= 0.6 ? 1 : 0 };
     this.feedback = "";
     if (this.mode === "tempo" && this.firstBar === 1 && this.lastBar === this.song.barCount) this.host.record(this.song.id, r.stars);
     this.host.changed();
   }
 }
 export function advice(r) {
-  if (r.mode === "wait") return r.wrong === 0 ? "No wrong notes. Try it In time." : `${r.wrong} wrong ${r.wrong === 1 ? "note" : "notes"}. Once that's near zero, try it In time.`;
-  if (r.accuracy < 0.8) return "Slow the tempo down, or loop the hardest two bars.";
-  if (r.early > r.late + 2) return "You tend to rush. Listen for the click.";
-  if (r.late > r.early + 2) return "You tend to land late. Look one note ahead.";
-  return r.stars === 3 ? "Solid. Raise the tempo or add the other hand." : "Close. One more pass.";
+  if (r.mode === "wait") return r.wrong === 0 ? SAY.waitClean : SAY.waitSome;
+  if (r.accuracy < 0.8) return SAY.slower;
+  if (r.early > r.late + 2) return SAY.rush;
+  if (r.late > r.early + 2) return SAY.late;
+  return r.stars === 3 ? SAY.solid : SAY.close;
 }

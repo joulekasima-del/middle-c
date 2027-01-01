@@ -90,10 +90,25 @@ input[type=range] { width: 100%; height: 44px; accent-color: var(--accent); }
 #sheet { position: fixed; z-index: 6; left: 0; right: 0; bottom: 0; margin: auto; max-width: 560px; max-height: 88dvh; overflow-y: auto; background: var(--bg); border-radius: 20px 20px 0 0; padding: 18px 20px calc(18px + var(--sb)); }
 .steps { padding-left: 24px; display: grid; gap: 6px; margin: 10px 0 0; } .guide p { margin-top: 8px; }
 .level { height: 8px; border-radius: 4px; background: var(--fill); overflow: hidden; } .level i { display: block; height: 100%; width: 0; background: var(--good); }
+/* Sorrel: 32 by 40 pixels of art, always drawn at whole or half steps so the pixels stay square. */
+.teach { display: flex; align-items: center; gap: 12px; text-align: left; }
+.sorrel { --px: 2px; width: calc(32 * var(--px)); height: calc(40 * var(--px)); padding: 0; flex: none; position: relative; display: block; background: url(sorrel.png) 0 0 / calc(32 * var(--px)) calc(80 * var(--px)) no-repeat; image-rendering: pixelated; }
+.sorrel i { position: absolute; left: calc(15 * var(--px)); top: calc(22 * var(--px)); width: calc(2 * var(--px)); height: calc(2 * var(--px)); background: #7d3b52; opacity: 0; }
+.talking .sorrel { animation: sorrel-bob .7s steps(2) infinite; } .talking .sorrel i { animation: sorrel-talk .26s steps(1) infinite; }
+.quiet .sorrel { background-position: 0 calc(-40 * var(--px)); } 
+@keyframes sorrel-bob { 50% { transform: translateY(calc(-1 * var(--px))); } } @keyframes sorrel-talk { 0% { opacity: 1; } 50% { opacity: 0; } }
+.says { flex: 1; min-width: 0; min-height: 50px; display: flex; align-items: center; background: var(--card); border: 2px solid var(--line); border-radius: 12px; padding: 7px 12px; font-size: 16px; line-height: 1.3; font-weight: 550; } .next .says, .row .says { background: var(--fill); border-color: #0000; }
+.says.good { border-color: var(--good); } .says.bad { border-color: var(--bad); }
+.face { display: inline-block; width: 26px; height: 19px; flex: none; background: url(sorrel.png) -3px -7px / 32px 80px no-repeat; image-rendering: pixelated; } .pill { display: flex; align-items: center; gap: 8px; text-align: left; }
+.result .btns { flex-wrap: wrap; } .result .full { flex-basis: 100%; }
+#stage .result { top: auto; bottom: 8px; max-height: none; } .result .says { background: var(--fill); border: 0; font-size: 15px; }
+.ask { font-size: 22px; font-weight: 680; line-height: 1.25; } .tools.col { flex-direction: column; width: min(320px, 100%); margin-inline: auto; } .check .btn { padding: 0 16px; }
+@media (max-height: 760px) { .sorrel { --px: 1.5px; } }
 
 @media (orientation: landscape) and (max-height: 560px) {
   #piano { height: 41dvh; } header { min-height: 44px; } .icon { height: 40px; }
   .lesson { flex-direction: row; } .lesson .words { flex: 1.15; padding: 0 20px 8px; } .lesson .side { flex: 1; min-width: 0; min-height: 0; } .staffbox { flex: 1; min-height: 0; margin: 0; } .staffbox canvas { height: 100% !important; max-height: 170px; } .side .foot .msg { font-size: 15px; min-height: 20px; line-height: 20px; } .words p { margin-top: 8px; line-height: 1.4; font-size: 16px; } .words h3 { font-size: 19px; } .foot { padding: 4px 16px 8px; gap: 6px; } .foot .btn { min-height: 42px; }
+  .sorrel { --px: 1px; } .teach { gap: 8px; } .says { min-height: 40px; font-size: 14px; padding: 3px 10px; line-height: 1.2; } #stage .result { bottom: 4px; width: min(600px, calc(100% - 24px)); padding: 8px 14px; } .result .full { flex-basis: auto; } .btns .btn { padding: 0 8px; } .foot { padding: 2px 16px 6px !important; gap: 4px !important; } .says { min-height: 38px !important; } .ask { font-size: 18px; } .tools.col { flex-direction: row; width: auto; }
   .dots { display: none; } .song header .t span { display: none; } .modes { padding: 0; min-width: 270px; } .bar { padding: 0; } .bar .btn { min-width: 48px; min-height: 40px; } .bar .seg { display: none; }
   #score, #score.two { flex: 1; height: auto; min-height: 0; } .song[data-view=score] #stage { position: static; flex: 0 0 0; } .song[data-view=score] #falling { display: none; } .song[data-view=falling] #score { display: none; } .song { position: relative; } .song > .bar, .song > .modes { display: none; } .pill { font-size: 14px; padding: 4px 13px; } .song[data-view=score] .pill { top: auto; bottom: 3px; } .song[data-view=score] .result { z-index: 3; }
   .drill { gap: 6px; } .drill:has(canvas) { display: grid; grid-template-columns: 1fr 1fr; align-content: center; column-gap: 24px; } .drill:has(canvas) canvas { grid-row: 1 / 4; height: 150px; } .drill .big { font-size: 28px; } #tabs button { min-height: 42px; display: flex; justify-content: center; gap: 6px; font-size: 13px; align-items: center; }

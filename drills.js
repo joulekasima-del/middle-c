@@ -1,4 +1,5 @@
-import { Pitch, INTERVALS, CHORDS, chord, chordName, scale } from "./theory.js";
+import { Pitch, CHORDS, chord, chordName, scale } from "./theory.js";
+import { SAY, wasNote, lookFor, notIn, yesNote, yesInterval, notInterval } from "./script.js";
 const pick = a => a[Math.floor(Math.random() * a.length)];
 export const DRILLS = {
   reading: { name: "Note reading", about: "See a note, play it. Notes you miss come back more often." },
@@ -50,8 +51,8 @@ export class Drill {
   }
   answer(i) {
     if (this.solved) return;
-    if (i === this.interval) { this.message = `Yes, ${INTERVALS[i].toLowerCase()}.`; this.score(true); }
-    else { this.message = `Not ${INTERVALS[i].toLowerCase()}. It's ${this.interval > i ? "wider" : "narrower"}. Listen again.`; this.score(false); this.hear(); }
+    if (i === this.interval) { this.message = yesInterval(i); this.score(true); }
+    else { this.message = `${notInterval(i)} ${this.interval > i ? SAY.wider : SAY.narrower}`; this.score(false); this.hear(); }
   }
   press(note) {
     if (this.solved) return;
@@ -59,22 +60,22 @@ export class Drill {
       const t = this.target, same = note % 12 === t.midi % 12, m = this.host.misses;
       if (note === t.midi || (same && !this.exact)) {
         if (this.first && m[t.full] > 0) { m[t.full]--; this.host.saved(); }
-        this.message = t.name + ". Correct."; this.score(true);
+        this.message = yesNote(t.name); this.score(true);
       } else {
         if (this.first) { m[t.full] = (m[t.full] ?? 0) + 1; this.host.saved(); }
-        this.message = same ? `Right letter, wrong octave. This one is ${t.full}.` : `That was ${Pitch.spell(note).name}. Try again.`;
+        this.message = same ? `${SAY.octave} ${t.midi < note ? SAY.left : SAY.right}` : `${wasNote(Pitch.spell(note).name)} ${SAY.again}`;
         this.score(false);
       }
     } else if (this.kind === "chords") {
       const pcs = new Set(this.chord.map(p => p.midi % 12)), held = new Set([...this.host.held()].map(n => n % 12));
-      if (!pcs.has(note % 12)) { this.message = `${Pitch.spell(note).name} isn't in it.`; this.score(false); }
+      if (!pcs.has(note % 12)) { this.message = notIn(Pitch.spell(note).name); this.score(false); }
       else if (held.size === pcs.size && [...held].every(p => pcs.has(p))) { this.message = this.chord.map(p => p.name).join(" – "); this.score(true); }
     } else if (this.kind === "scales" && this.step < this.run.length) {
       const want = this.run[this.step];
       if (note % 12 === want.midi % 12) {
         this.message = "";
-        if (++this.step === this.run.length) { this.message = this.first ? "Clean run. Pick another root, or turn off the key hints." : "Done. Try once more without a slip."; this.total++; if (this.first) this.right++; this.solved = true; }
-      } else { this.first = false; this.message = `That was ${Pitch.spell(note).name}. You want ${want.name}.`; }
+        if (++this.step === this.run.length) { this.message = this.first ? SAY.cleanRun : SAY.onceMore; this.total++; if (this.first) this.right++; this.solved = true; }
+      } else { this.first = false; this.message = `${wasNote(Pitch.spell(note).name)} ${lookFor(want.name)}`; }
       this.host.changed();
     }
   }
